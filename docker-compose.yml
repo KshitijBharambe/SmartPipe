@@ -1,0 +1,252 @@
+name: smartpipe
+
+services:
+  kafka:
+    image: ${IMAGE_KAFKA}
+    container_name: smartpipe-kafka
+    ports:
+      - "${PORT_KAFKA_HOST}:19092"
+    environment:
+      KAFKA_CFG_NODE_ID: "1"
+      KAFKA_CFG_PROCESS_ROLES: broker,controller
+      KAFKA_CFG_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_CFG_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${PORT_KAFKA_HOST}
+      KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CFG_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CFG_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CFG_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CFG_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_CFG_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_CFG_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_CFG_NUM_PARTITIONS: "${KAFKA_TOPIC_PARTITIONS}"
+      KAFKA_KRAFT_CLUSTER_ID: smartpipe-cluster
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx2g"
+    volumes:
+      - kafka-data:/bitnami/kafka
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/bitnami/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  kafka-init:
+    image: ${IMAGE_KAFKA}
+    container_name: smartpipe-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_TOPIC_TRANSACTIONS: ${KAFKA_TOPIC_TRANSACTIONS}
+      KAFKA_TOPIC_PREDICTIONS: ${KAFKA_TOPIC_PREDICTIONS}
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS}
+      KAFKA_TOPIC_REPLICATION_FACTOR: ${KAFKA_TOPIC_REPLICATION_FACTOR}
+      KAFKA_BOOTSTRAP_SERVER: ${KAFKA_BROKER_INTERNAL}
+    volumes:
+      - ./infra/kafka:/opt/smartpipe/infra/kafka:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - /opt/smartpipe/infra/kafka/bootstrap-topics.sh
+    restart: "no"
+
+  kafka-ui:
+    image: ${IMAGE_KAFKA_UI}
+    container_name: smartpipe-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${PORT_KAFKA_UI}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: smartpipe
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+
+  redis:
+    image: ${IMAGE_REDIS}
+    container_name: smartpipe-redis
+    ports:
+      - "${PORT_REDIS}:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: ${IMAGE_MINIO}
+    container_name: smartpipe-minio
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "${PORT_MINIO_API}:9000"
+      - "${PORT_MINIO_CONSOLE}:9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  minio-init:
+    image: ${IMAGE_MINIO_CLIENT}
+    container_name: smartpipe-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      MINIO_ENDPOINT: ${S3_ENDPOINT_URL_INTERNAL}
+    volumes:
+      - ./infra/minio:/opt/smartpipe/infra/minio:ro
+    entrypoint:
+      - /bin/sh
+      - -c
+      - /opt/smartpipe/infra/minio/bootstrap-bucket.sh
+    restart: "no"
+
+  # Spark runs in-process from the SmartPipe driver (`SPARK_MASTER=local[*]`)
+  # to keep the dev setup minimal. Spark UI is reachable on the driver host
+  # at http://localhost:${PORT_SPARK_DRIVER_UI}/ while a streaming job is up.
+
+  airflow:
+    build:
+      context: .
+      dockerfile: infra/airflow/Dockerfile
+      args:
+        AIRFLOW_BASE_IMAGE: ${IMAGE_AIRFLOW}
+        AIRFLOW_SPARK_PROVIDER_VERSION: ${AIRFLOW_SPARK_PROVIDER_VERSION}
+        AIRFLOW_AMAZON_PROVIDER_VERSION: ${AIRFLOW_AMAZON_PROVIDER_VERSION}
+    container_name: smartpipe-airflow
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "True"
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+      AIRFLOW__API__BASE_URL: http://localhost:${PORT_AIRFLOW_API}
+      AIRFLOW__API__HOST: 0.0.0.0
+      AIRFLOW__API__PORT: "8080"
+      AIRFLOW__SCHEDULER__STANDALONE_DAG_PROCESSOR: "True"
+      AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
+      # SmartPipe runtime config: DAG tasks read these via smartpipe.config.
+      ENV: dev
+      LOG_LEVEL: INFO
+      SPARK_MASTER: ${AIRFLOW_SPARK_MASTER}
+      SPARK_APP_NAME: ${AIRFLOW_SPARK_APP_NAME}
+      SPARK_PACKAGES: ${SPARK_PACKAGES}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
+      SPARK_EXECUTOR_MEMORY: ${SPARK_EXECUTOR_MEMORY}
+      SPARK_SHUFFLE_PARTITIONS: ${SPARK_SHUFFLE_PARTITIONS}
+      KAFKA_BROKER: ${KAFKA_BROKER_INTERNAL}
+      KAFKA_TOPIC_TRANSACTIONS: ${KAFKA_TOPIC_TRANSACTIONS}
+      KAFKA_TOPIC_PREDICTIONS: ${KAFKA_TOPIC_PREDICTIONS}
+      KAFKA_TOPIC_PARTITIONS: ${KAFKA_TOPIC_PARTITIONS}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP}
+      KAFKA_PRODUCER_LINGER_MS: ${KAFKA_PRODUCER_LINGER_MS}
+      KAFKA_PRODUCER_BATCH_NUM_MESSAGES: ${KAFKA_PRODUCER_BATCH_NUM_MESSAGES}
+      KAFKA_PRODUCER_COMPRESSION: ${KAFKA_PRODUCER_COMPRESSION}
+      KAFKA_PRODUCER_ACKS: ${KAFKA_PRODUCER_ACKS}
+      KAFKA_PRODUCER_IDEMPOTENCE: ${KAFKA_PRODUCER_IDEMPOTENCE}
+      KAFKA_PRODUCER_QUEUE_BUFFERING_MAX_KBYTES: ${KAFKA_PRODUCER_QUEUE_BUFFERING_MAX_KBYTES}
+      KAFKA_PRODUCER_QUEUE_BUFFERING_MAX_MESSAGES_MULTIPLIER: ${KAFKA_PRODUCER_QUEUE_BUFFERING_MAX_MESSAGES_MULTIPLIER}
+      KAFKA_PRODUCER_POLL_INTERVAL_SECONDS: ${KAFKA_PRODUCER_POLL_INTERVAL_SECONDS}
+      KAFKA_PRODUCER_REPORT_INTERVAL_SECONDS: ${KAFKA_PRODUCER_REPORT_INTERVAL_SECONDS}
+      KAFKA_PRODUCER_FLUSH_TIMEOUT_SECONDS: ${KAFKA_PRODUCER_FLUSH_TIMEOUT_SECONDS}
+      KAFKA_PRODUCER_BATCH_SIZE_MULTIPLIER: ${KAFKA_PRODUCER_BATCH_SIZE_MULTIPLIER}
+      KAFKA_PRODUCER_CHUNK_SIZE: ${KAFKA_PRODUCER_CHUNK_SIZE}
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL_INTERNAL}
+      S3_REGION: ${S3_REGION}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET}
+      S3_RAW_PREFIX: ${S3_RAW_PREFIX}
+      S3_STREAMING_FEATURES_PREFIX: ${S3_STREAMING_FEATURES_PREFIX}
+      S3_BATCH_FEATURES_PREFIX: ${S3_BATCH_FEATURES_PREFIX}
+      S3_CHECKPOINT_PREFIX: ${S3_CHECKPOINT_PREFIX}
+      S3_MODEL_PREFIX: ${S3_MODEL_PREFIX}
+      REDIS_URL: ${REDIS_URL_INTERNAL}
+      REDIS_FEATURE_TTL_SECONDS: ${REDIS_FEATURE_TTL_SECONDS}
+      REDIS_PIPELINE_FLUSH_SIZE: ${REDIS_PIPELINE_FLUSH_SIZE}
+      GEN_N_USERS: ${GEN_N_USERS}
+      GEN_N_MERCHANTS: ${GEN_N_MERCHANTS}
+      GEN_N_DEVICES_PER_USER: ${GEN_N_DEVICES_PER_USER}
+      GEN_FRAUD_RATE: ${GEN_FRAUD_RATE}
+      GEN_SEED: ${GEN_SEED}
+      GEN_AMOUNT_LOGNORM_MU: ${GEN_AMOUNT_LOGNORM_MU}
+      GEN_AMOUNT_LOGNORM_SIGMA: ${GEN_AMOUNT_LOGNORM_SIGMA}
+      GEN_FRAUD_AMOUNT_MULTIPLIER: ${GEN_FRAUD_AMOUNT_MULTIPLIER}
+      GEN_HOME_COUNTRY_PROB: ${GEN_HOME_COUNTRY_PROB}
+      STREAM_WATERMARK: ${STREAM_WATERMARK}
+      STREAM_TRIGGER_INTERVAL: ${STREAM_TRIGGER_INTERVAL}
+      STREAM_ROLLING_WINDOW_SHORT: ${STREAM_ROLLING_WINDOW_SHORT}
+      STREAM_ROLLING_WINDOW_LONG: ${STREAM_ROLLING_WINDOW_LONG}
+      STREAM_ROLLING_WINDOW_SLIDE: ${STREAM_ROLLING_WINDOW_SLIDE}
+      STREAM_MAX_OFFSETS_PER_TRIGGER: ${STREAM_MAX_OFFSETS_PER_TRIGGER}
+      STREAM_ARCHIVE_WINDOW: ${STREAM_ARCHIVE_WINDOW}
+      BATCH_WINDOW_LOOKBACK: ${BATCH_WINDOW_LOOKBACK}
+      BATCH_SCHEDULE: ${BATCH_SCHEDULE}
+      AIRFLOW_SMARTPIPE_START_DATE: ${AIRFLOW_SMARTPIPE_START_DATE}
+      MODEL_NAME: ${MODEL_NAME}
+      MODEL_VERSION: ${MODEL_VERSION}
+      MODEL_LEARNING_RATE: ${MODEL_LEARNING_RATE}
+      MODEL_NUM_LEAVES: ${MODEL_NUM_LEAVES}
+      MODEL_N_ESTIMATORS: ${MODEL_N_ESTIMATORS}
+      MODEL_MIN_DATA_IN_LEAF: ${MODEL_MIN_DATA_IN_LEAF}
+      MODEL_FEATURE_FRACTION: ${MODEL_FEATURE_FRACTION}
+      MODEL_BAGGING_FRACTION: ${MODEL_BAGGING_FRACTION}
+      MODEL_EARLY_STOPPING_ROUNDS: ${MODEL_EARLY_STOPPING_ROUNDS}
+      MODEL_TEST_SIZE: ${MODEL_TEST_SIZE}
+      MODEL_MIN_AUC: ${MODEL_MIN_AUC}
+      MODEL_SCORE_THRESHOLD: ${MODEL_SCORE_THRESHOLD}
+      FEAST_REPO_PATH: /opt/smartpipe/smartpipe/features/feature_repo
+      FEAST_PROJECT: ${FEAST_PROJECT}
+      BENCH_STREAMING_DURATION_SECONDS: ${BENCH_STREAMING_DURATION_SECONDS}
+      BENCH_BATCH_EVENT_COUNT: ${BENCH_BATCH_EVENT_COUNT}
+      BENCH_TARGET_RATE: ${BENCH_TARGET_RATE}
+      BENCH_OUTPUT_DIR: ${BENCH_OUTPUT_DIR}
+      BENCH_REPORT_SUBDIR: ${BENCH_REPORT_SUBDIR}
+      BENCH_SAMPLE_SIZE: ${BENCH_SAMPLE_SIZE}
+      BENCH_POLL_INTERVAL_SECONDS: ${BENCH_POLL_INTERVAL_SECONDS}
+      BENCH_POLL_TIMEOUT_SECONDS: ${BENCH_POLL_TIMEOUT_SECONDS}
+      BENCH_PIPELINE_STARTUP_SECONDS: ${BENCH_PIPELINE_STARTUP_SECONDS}
+      BENCH_QUANTILE_RELATIVE_ERROR: ${BENCH_QUANTILE_RELATIVE_ERROR}
+      SPARK_CONF_DIR: /opt/smartpipe/infra/spark
+    command: ["standalone"]
+    ports:
+      - "${PORT_AIRFLOW_API}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080', timeout=5).read()\""]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    volumes:
+      - ./airflow_dags:/opt/airflow/dags
+      - ./:/opt/smartpipe
+      - airflow-data:/opt/airflow
+
+volumes:
+  kafka-data:
+  redis-data:
+  minio-data:
+  airflow-data:

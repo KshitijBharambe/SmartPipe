@@ -1,0 +1,44 @@
+
+j
+J
+user,The end-user whose transactions we evaluate."user_idJ	smartpipe
+ô¾»ÏøèÂÎæÕ»Ï ä»¯
+@
+ 
+__dummy"
+__dummy_idJ	smartpipe
+ô¾»ÏğµÆÎæÕ»ÏĞ¿Â¯1"$8f00aab4-0223-4f1d-b241-c6b69c5f3b9a*æÕ»Ï ÷öµ2É
+¨
+user_transaction_features	smartpipeuser"
+txn_count_long"
+amount_sum_long"
+amount_mean_long"
+amount_max_long"
+country_mismatch"
+merchant_velocity_long"
+device_count_long"
+current_amount*
+sourcebatch*
+owner	smartpipe2€£:ƒevent_tsZ=$s3a://smartpipe-data/features/batch/http://localhost:9000¢batch_features_parquet’æÕ»ÏÒ¼¨"æÕ»ÏÒ¼¨@JÌ	event_ts¢streaming_features_pushÒƒevent_tsZ=$s3a://smartpipe-data/features/batch/http://localhost:9000¢batch_features_parquet’æÕ»ÏÒ¼¨"æÕ»ÏÒ¼¨’æÕ»ÏØ¨Â¨"æÕ»ÏØ¨Â¨R1Per-user rolling features over a 5-minute window.b
+user_id’latest
+ô¾»Ï úªÎæÕ»Ï¨»¯bËevent_tsZA(s3a://smartpipe-data/features/streaming/http://localhost:9000Š1feast.infra.offline_stores.file_source.FileSource¢streaming_features_parquetª	smartpipe’ô¾»ÏÀ¡äÈ"ô¾»Ï˜å¤Îb÷	event_tsŠfeast.data_source.PushSource¢streaming_features_pushª	smartpipeÒƒevent_tsZ=$s3a://smartpipe-data/features/batch/http://localhost:9000¢batch_features_parquet’æÕ»Ï¸£ã¨"æÕ»Ï¸£ã¨’ô¾»Ï ùæÈ"æÕ»Ïˆ×Å®bÃevent_tsZ=$s3a://smartpipe-data/features/batch/http://localhost:9000Š1feast.infra.offline_stores.file_source.FileSource¢batch_features_parquetª	smartpipe’æÕ»Ï¸£ã¨"æÕ»Ï°½å®z1
+	smartpipe$825bd35d-a7ce-44cf-b9fb-38eb56bf3151Š+
+
+	smartpipe
+ô¾»Ï¨ì’Îô¾»Ï¨ì’Î’
+›
+user_transaction_features	smartpipe"feature_view*°
+
+user_transaction_features	smartpipeuser"
+txn_count_long"
+amount_sum_long"
+amount_mean_long"
+amount_max_long"
+country_mismatch"
+merchant_velocity_long"
+device_count_long"
+current_amount*
+owner	smartpipe*
+source	streaming2€£:¿event_tsZA(s3a://smartpipe-data/features/streaming/http://localhost:9000Š1feast.infra.offline_stores.file_source.FileSource¢streaming_features_parquet’ô¾»ÏÀûÆÈ"ô¾»ÏÀûÆÈ@Jó	event_tsŠfeast.data_source.PushSource¢streaming_features_pushÒ‹event_tsZA(s3a://smartpipe-data/features/streaming/http://localhost:9000¢streaming_features_parquet’ô¾»ÏÀûÆÈ"ô¾»ÏÀûÆÈ’ô¾»ÏĞ½ËÈ"ô¾»ÏĞ½ËÈR1Per-user rolling features over a 5-minute window.b
+user_id’latest
+ô¾»Ï úªÎô¾»Ï úªÎ2ô¾»ÏĞ¥ÁÎB$d38078c2-bc63-491d-8dad-6f9c20db8bd6

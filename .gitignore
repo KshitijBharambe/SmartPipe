@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Build / dist
+build/
+dist/
+wheels/
+*.egg-info/
+.eggs/
+
+# Envs / venv
+.venv/
+venv/
+.env
+
+# Tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.DS_Store
+
+# Spark / streaming runtime artifacts
+spark-warehouse/
+metastore_db/
+derby.log
+checkpoints/
+data/
+
+# Feast
+smartpipe/features/feature_repo/data/
+smartpipe/features/feature_repo/__pycache__/
+
+# Airflow scratch
+airflow_dags/__pycache__/
+airflow_logs/
+
+# Benchmark scratch (keep committed reports under benchmarks/<date>/)
+benchmarks/scratch/
+
+# IDEs
+.idea/
+.vscode/
+
+# Coverage
+.coverage
+htmlcov/
+
+# uv
+.uv-cache/
+plan.md
